@@ -65,7 +65,8 @@
   <section id="mine" class="panel hidden">
     <h2>My decks</h2>
     <p class="muted">Refreshing re-checks a deck against today's prices. If it still passes,
-      it's valid for another <span class="validity-months">6</span> months from today.</p>
+      it's valid for another <span class="validity-months">6</span> months from today.
+      A deck marked not valid contains a card that has since been banned or left the format: submit an updated list to replace it.</p>
     <div id="mine-list"></div>
   </section>
 
@@ -82,7 +83,7 @@
           <option value="cheapest">Cheapest</option>
           <option value="name">Name</option>
         </select>
-        <label class="cbx"><input type="checkbox" id="show-expired"> Show expired</label>
+        <label class="cbx"><input type="checkbox" id="show-expired"> Show expired and no longer legal</label>
       </div>
     </div>
     <div id="decks"><p class="muted">Loading…</p></div>
@@ -118,6 +119,10 @@
     <div class="row">
       <button class="btn" id="btn-recolor">Recompute colours &amp; fingerprints</button>
       <span class="muted">Re-derives every listing's colours and "same 75" fingerprint from its cards (after a change to those rules).</span>
+    </div>
+    <div class="row">
+      <button class="btn" id="btn-legality">Check legality of listed decks</button>
+      <span class="muted">Marks unexpired decks containing cards that are no longer legal (e.g. after a ban) as not valid, which hides them like expired decks. Clears the mark on decks that are legal again.</span>
     </div>
     <div class="row">
       <button class="btn" id="btn-publish-all">Publish all hidden decks</button>

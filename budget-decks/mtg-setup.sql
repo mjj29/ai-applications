@@ -115,6 +115,10 @@ create table if not exists public.mtg_submissions (
 alter table public.mtg_submissions add column if not exists refreshed_at  timestamptz;
 alter table public.mtg_submissions add column if not exists refresh_count int not null default 0;
 alter table public.mtg_submissions add column if not exists is_public boolean not null default true;
+-- Cards found to be no longer legal by the admin legality check, e.g. '{"Malevolent Rumble (banned)"}'.
+-- Non-empty = the site treats the deck as not valid (hidden like an expired one).
+alter table public.mtg_submissions add column if not exists illegal_cards text[] not null default '{}';
+alter table public.mtg_submissions add column if not exists legality_checked_at timestamptz;
 alter table public.mtg_settings    add column if not exists private_by_default boolean not null default false;
 create index if not exists mtg_submissions_valid_until on public.mtg_submissions (valid_until desc);
 create index if not exists mtg_submissions_hash        on public.mtg_submissions (deck_hash);

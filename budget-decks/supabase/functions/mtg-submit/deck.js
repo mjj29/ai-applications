@@ -535,6 +535,31 @@ export function findProblems(main, side, settings) {
   return out;
 }
 
+/**
+ * Cards in a stored listing ({ main:[[qty,name,…]], side }) that are no longer
+ * legal in `format`, as ["Name (banned)", …] — for the admin legality sweep.
+ * Only definite answers count: a card that can't be looked up, or whose status
+ * in this format is unknown, is never flagged.
+ */
+export async function illegalCards(cards, format) {
+  const data = await loadPriceData();
+  const seen = new Map();
+  for (const b of ['main', 'side']) for (const [qty, name] of cards?.[b] ?? []) {
+    const k = canonicalName(name, data);
+    seen.set(k, { name, qty: (seen.get(k)?.qty || 0) + qty });
+  }
+  const out = [];
+  for (const { name, qty } of seen.values()) {
+    let p = priceFromIndex(name, data);
+    if (!p) { p = await priceFromScryfall(name, data); await sleep(100); }
+    const legal = p.found && p.legal ? p.legal[format] : null;
+    if (legal === 'banned') out.push(`${name} (banned)`);
+    else if (legal === 'not_legal') out.push(`${name} (not legal)`);
+    else if (legal === 'restricted' && qty > 1) out.push(`${name} (restricted, max 1)`);
+  }
+  return out.sort();
+}
+
 // Identity of "this exact 75": order- and case-insensitive, and by canonical card
 // name, so "Bloomvine Regent" and "Bloomvine Regent // Claim Territory" match.
 async function deckHash(mainRows, sideRows, canon = norm) {

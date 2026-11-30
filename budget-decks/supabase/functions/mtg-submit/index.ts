@@ -10,6 +10,7 @@
  * Body: { link?: string,             // a builder share link or manabox.app/decks/… link, or
  *         decklist?: { main, side? }, // pasted decklist text (built into a share link), or
  *         refreshId?: uuid,          // re-check one of your listed decks and bump its validity
+ *         action?: 'recolor' | 'legality',  // admins only: maintenance sweeps over every listing
  *         deckName?: string, dryRun?: boolean,
  *         approvedOn?: 'YYYY-MM-DD' | 'link',  // admins only: import a past approval
  *         notes?: string }                     //   (skips budget/legality); 'link' = the link's export date
@@ -24,7 +25,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { analyseLink, buildShareLink, describeDeck, fetchManaBoxDeck, isManaBoxLink, storedDeckHash, DeckError } from './deck.js';
+import { analyseLink, buildShareLink, describeDeck, fetchManaBoxDeck, illegalCards, isManaBoxLink, storedDeckHash, DeckError } from './deck.js';
 
 const CORS = {
   'Access-Control-Allow-Origin':  '*',
@@ -104,6 +105,30 @@ Deno.serve(async (req) => {
       if (update.deck_hash) rehashed++;
     }
     return json({ status: 'recolored', checked: rows?.length ?? 0, changed, rehashed, failed });
+  }
+
+  // ── Admin: flag listings containing cards that are no longer legal (bans,
+  //    rotation) in the format they were validated under, and clear the flag on
+  //    ones that are legal again. The site hides flagged decks like expired ones.
+  if (body.action === 'legality') {
+    if (!isAdmin) return json({ error: 'Only admins can run the legality check.' }, 403);
+    const { data: rows, error } = await admin.from('mtg_submissions')
+      .select('id, deck_name, format, cards, illegal_cards').gte('valid_until', today);
+    if (error) return json({ error: `${error.message} — has the latest mtg-setup.sql been run?` }, 500);
+    const flagged = [], failed = [];
+    let cleared = 0;
+    for (const r of rows ?? []) {
+      let bad: string[];
+      try { bad = await illegalCards(r.cards, r.format); }
+      catch (e) { console.error(e); failed.push(r.deck_name || r.id); continue; }
+      const was: string[] = r.illegal_cards ?? [];
+      if (bad.length) flagged.push({ deck_name: r.deck_name, cards: bad, isNew: !was.length });
+      else if (was.length) cleared++;
+      const { error: updErr } = await admin.from('mtg_submissions')
+        .update({ illegal_cards: bad, legality_checked_at: new Date().toISOString() }).eq('id', r.id);
+      if (updErr) return json({ error: `Could not save: ${updErr.message}` }, 500);
+    }
+    return json({ status: 'legality', checked: rows?.length ?? 0, flagged, cleared, failed });
   }
 
   const importing = !!body.approvedOn && !body.refreshId;
@@ -204,6 +229,9 @@ Deno.serve(async (req) => {
       price_date:    a.priceDate,
       refreshed_at:  new Date().toISOString(),
       refresh_count: (existing.refresh_count ?? 0) + 1,
+      // It just passed the legality check, so any "no longer legal" flag is stale
+      // (an admin import skips that check, so it leaves the flag alone).
+      ...(importing ? {} : { illegal_cards: [], legality_checked_at: new Date().toISOString() }),
     }).eq('id', existing.id).select().single();
     if (updErr) { console.error(updErr); return json({ error: `Could not save: ${updErr.message}` }, 500); }
     return json({ status: 'refreshed', submission: saved, previousUntil: existing.valid_until, ...result });

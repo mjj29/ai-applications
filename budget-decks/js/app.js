@@ -16,6 +16,9 @@ const todayUTC = () => new Date().toISOString().slice(0, 10);
 const fmtDate = ymd => new Date(ymd + 'T00:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const daysUntil = ymd => Math.round((Date.parse(ymd + 'T00:00:00Z') - Date.parse(todayUTC() + 'T00:00:00Z')) / 86400000);
 const pip = c => `<img class="pip" src="https://svgs.scryfall.io/card-symbols/${c}.svg" alt="${c}" title="${c}">`;
+// Flagged by the admin legality check: a card in it has been banned or left the format.
+const notLegal = d => (d.illegal_cards?.length ?? 0) > 0;
+const illegalText = d => (d.illegal_cards ?? []).join(', ');
 const COLORS = ['W', 'U', 'B', 'R', 'G', 'C'];
 
 const state = {
@@ -145,6 +148,27 @@ $('btn-recolor').addEventListener('click', async () => {
   } catch (err) { flash(err.message, 'err'); }
   btn.disabled = false;
   btn.textContent = 'Recompute colours & fingerprints';
+});
+
+$('btn-legality').addEventListener('click', async () => {
+  const btn = $('btn-legality');
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  try {
+    const res = await submitDeck({ action: 'legality' });
+    const fresh = res.flagged.filter(f => f.isNew);
+    const parts = [];
+    if (fresh.length)
+      parts.push(`${fresh.length} newly not legal: ` + fresh.map(f => `${f.deck_name || 'untitled'} — ${f.cards.join(', ')}`).join('; '));
+    if (res.flagged.length > fresh.length) parts.push(`${res.flagged.length - fresh.length} still not legal`);
+    if (res.cleared) parts.push(`${res.cleared} legal again`);
+    if (res.failed?.length) parts.push(`couldn't check ${res.failed.join(', ')} (left unchanged; try again)`);
+    flash(parts.length ? `Checked ${res.checked} decks — ${parts.join('; ')}` : `All ${res.checked} unexpired decks are legal`,
+      res.failed?.length ? 'err' : 'ok');
+    await refreshDecks();
+  } catch (err) { flash(err.message, 'err'); }
+  btn.disabled = false;
+  btn.textContent = 'Check legality of listed decks';
 });
 
 // ─── Submit ───────────────────────────────────────────────────────────────────
@@ -282,7 +306,7 @@ function renderDecks() {
   const q = $('q').value.trim().toLowerCase();
   const want = state.colorFilter;
   let decks = state.decks.filter(d =>
-    (showExpired || d.valid_until >= today) &&
+    (showExpired || (d.valid_until >= today && !notLegal(d))) &&
     [...want].every(c => c === 'C' ? d.colors === '' : d.colors.includes(c)) &&
     matches(d, q));
 
@@ -295,10 +319,12 @@ function renderDecks() {
   decks.sort(sorts[$('sort').value]);
 
   renderMine(today);
-  const live = state.decks.filter(d => d.valid_until >= today).length;
+  const unexpired = state.decks.filter(d => d.valid_until >= today);
+  const live = unexpired.filter(d => !notLegal(d)).length;
+  const illegal = unexpired.length - live, expired = state.decks.length - unexpired.length;
   const hidden = state.decks.filter(d => d.is_public === false).length;
-  $('count').textContent = `${live} currently valid${state.decks.length > live ? ` · ${state.decks.length - live} expired` : ''}` +
-    (hidden ? ` · ${hidden} private` : '');
+  $('count').textContent = `${live} currently valid${expired ? ` · ${expired} expired` : ''}` +
+    (illegal ? ` · ${illegal} no longer legal` : '') + (hidden ? ` · ${hidden} private` : '');
 
   if (!decks.length) {
     $('decks').innerHTML = `<p class="muted">${state.decks.length ? 'No decks match.' : 'No decks submitted yet.'}</p>`;
@@ -320,11 +346,13 @@ function renderMine(today) {
   mine.sort((a, b) => b.valid_until.localeCompare(a.valid_until));
   $('mine-list').innerHTML = mine.map(d => {
     const expired = d.valid_until < today;
+    const illegal = !expired && notLegal(d);
     return `
-      <div class="mine-row${expired ? ' expired' : ''}">
+      <div class="mine-row${expired || illegal ? ' expired' : ''}">
         <span class="pips">${d.colors ? [...d.colors].map(pip).join('') : pip('C')}</span>
         <a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(d.deck_name || (d.featured ? `${d.featured.name} deck` : 'Untitled deck'))}</a>
         <span class="muted small">${expired ? 'expired' : 'valid until'} ${fmtDate(d.valid_until)}${d.refreshed_at ? ` · refreshed ${fmtDate(d.refreshed_at.slice(0, 10))}` : ''}</span>
+        ${illegal ? `<span class="badge bad" title="Hidden from the deck list until you submit an updated list">not valid: ${esc(illegalText(d))}</span>` : ''}
         ${d.is_public !== false ? '' : '<span class="badge warn" title="Only you and the admins can see this deck">private</span>'}
         <span class="mine-actions">
           ${visibilityButton(d)}
@@ -387,13 +415,15 @@ async function refreshMine(btn) {
 function deckCard(d, today) {
   const expired = d.valid_until < today;
   const left = daysUntil(d.valid_until);
+  const illegal = !expired && notLegal(d);
   const status = expired ? `<span class="badge bad">expired ${fmtDate(d.valid_until)}</span>`
+    : illegal ? `<span class="badge bad" title="${esc(illegalText(d))}">no longer legal</span>`
     : `<span class="badge ${left <= 30 ? 'warn' : 'ok'}" title="Valid ${fmtDate(d.valid_from)} – ${fmtDate(d.valid_until)}">valid until ${fmtDate(d.valid_until)}</span>`;
   const pips = d.colors ? [...d.colors].map(pip).join('') : pip('C');
   const art = d.featured?.art ? `style="background-image:url('${esc(d.featured.art)}')"` : '';
   const name = d.deck_name || (d.featured ? `${d.featured.name} deck` : 'Untitled deck');
   return `
-    <article class="deck${expired ? ' expired' : ''}">
+    <article class="deck${expired || illegal ? ' expired' : ''}">
       <a class="art" href="${esc(d.link)}" target="_blank" rel="noopener" ${art} title="${esc(d.featured?.name ?? '')}"></a>
       <div class="body">
         <div class="title">
