@@ -1,7 +1,9 @@
 # Budget Decks — context for future work
 
 Public registry of Magic decklists validated against a budget (default $25 main /
-$7.50 side, Modern, valid 6 months; all admin-configurable). Decks are built in
+$7.50 side, Modern, valid 6 months; all admin-configurable), shared by several
+play groups (Cambridge, London), each with its own rules, admins and deck list.
+Decks are built in
 Toskicologist's [Budget Deckbuilder](https://toskicologist.github.io/MTG-draft-sets-infographics/budgetdeckbuilder.html);
 we store their share links and link back out rather than rendering decks here.
 
@@ -9,19 +11,64 @@ we store their share links and link back out rather than rendering decks here.
 
 | File | Role |
 |---|---|
-| `index.html`, `css/style.css`, `js/app.js` | The page: deck list (public), submit form (signed in), admin panel |
+| `index.html`, `css/style.css`, `js/app.js` | The page: group tabs, deck list (public), submit form (signed in), group admin panel, site-owner panel |
 | `js/supabase.js`, `js/config.js` | Supabase client, auth, table access, call to the edge function |
 | `supabase/functions/mtg-submit/deck.js` | Decodes share links and prices decks. Plain JS so the browser test page can import it too |
-| `supabase/functions/mtg-submit/index.ts` | Edge function: auth, settings, validity dates, duplicate check, insert |
-| `mtg-setup.sql` | Tables `mtg_settings` (one row), `mtg_admins`, `mtg_submissions`, plus RLS |
+| `supabase/functions/mtg-submit/rules.js` | Is a listing legal in a group, and until when (`statusIn`, `baseExpiryIn`, `addMonths`). Plain JS shared by the edge function and the page |
+| `supabase/functions/mtg-submit/index.ts` | Edge function: auth, the group's rules, validity dates, duplicate check, sideboard-only registration, insert |
+| `mtg-setup.sql` | Tables `mtg_groups`, `mtg_group_admins`, `mtg_admins` (site owners), `mtg_submissions`, plus RLS. `mtg_settings` is left over from before groups and unused |
 | `test/deck-test.html` | Manual harness: price a link with `deck.js` in the browser |
+| `test/rules-test.mjs` | Checks for `rules.js`: `node test/rules-test.mjs` |
+| `SPEC-groups.md`, `demo/` | The spec for groups and the clickable mock it was built from |
+
+## Groups
+
+- **Group** (`mtg_groups`): a play group with its own rules (budgets, format,
+  validity length, deck sizes, private-by-default, sideboard-only registration),
+  admins and deck list. The page shows one group at a time (`?g=<slug>`,
+  remembered in `localStorage`, default the earliest-created group).
+- **A listing belongs to one group** (`group_id`): the one it was submitted to
+  and validated under. Only that group's admins manage it. The same 75 can be
+  registered separately in two groups.
+- **Roles:** `mtg_admins` lists the site owners, who create groups and are
+  admins of every group. `mtg_group_admins` lists each group's own admins.
+  `is_mtg_group_admin(gid)` is "site owner, or admin of that group", and is what
+  RLS and the edge function mean by admin.
+- **Legal in another group** is worked out on the fly by `statusIn` in rules.js,
+  never stored: same format, stored totals within the viewing group's budgets,
+  counts within its limits, not sideboard-only (unless the viewing group allows
+  that), and within the viewing group's validity length from the listing's
+  `valid_from`. So a Cambridge deck is legal in London for 12 months from its
+  validation date, a London deck in Cambridge for 6, and a group changing its
+  rules takes effect straight away for decks from elsewhere. When the rules
+  don't fit, the page says why ("not legal in Cambridge: sideboard $9.20 is over
+  $7.50"); an expired or flagged deck is shown as such.
+- **Main decks:** `main_hash` fingerprints the main deck alone. Listings sharing
+  it are one card on the page, headed by the best listing for the viewing group,
+  with a row per other sideboard. Rows without a `main_hash` (from before it
+  existed, until "Recompute colours & fingerprints" is run) are a card each.
+- **Sideboard-only registration** (groups with `side_reregister`, i.e. London):
+  the whole 75 is always priced first. If the only problem is the main deck
+  being over budget, the edge function looks for a *base*: a whole-deck listing
+  of the same main deck that the submitter can see, isn't flagged, and is still
+  valid as seen from this group (`baseExpiryIn`; it may be another group's
+  listing if its main deck fits this group's budget, size and format). With a
+  base, the deck is saved with `side_only = true`: sideboard priced today, main
+  total and `valid_from` copied from the base, expiring when the base does in
+  this group. `base_id` is provenance only: the row stands on its own if the
+  base is deleted. Without a base it is rejected as usual, with a line saying
+  why. There is no separate form: "New sideboard" on a card fills the ordinary
+  decklist form with that main deck. Refreshing a sideboard-only listing makes
+  it a whole-deck one again if the main deck is back within budget, or extends
+  it if a base that runs longer now exists. Admin imports are never
+  sideboard-only.
 
 ## Rules
 
 - **Trust:** the totals inside a share link (`x.mt`/`x.sd`) are plain base64 JSON and
   can be edited, so they're ignored. The edge function re-prices every deck.
   Only the service role writes `mtg_submissions`. The public can read it, and
-  admins can delete from it.
+  a group's admins can delete that group's listings.
 - **Pricing** is ported from the builder and uses its daily data
   (`price-data` branch via jsDelivr: `tcg-prices.json`, `cards-index.json`, `data-meta.json`):
   - Each card's price is its cheapest printing: the lower of the non-foil and foil
@@ -36,13 +83,13 @@ we store their share links and link back out rather than rendering decks here.
     every printing counts for "cheapest". The builder still shows the higher price
     for these cards. Deck fingerprints use the merged name, so "Bloomvine Regent"
     and "Bloomvine Regent // Claim Territory" are the same 75.
-  - Budgets, format and options stored in the link are ignored. Ours apply.
+  - Budgets, format and options stored in the link are ignored. The group's apply.
 - **Share links:** v2 links encode cards as `#tcgplayerId` or `*SET CN` tokens,
   which are decoded through a reverse index. Tokens the index doesn't contain are
   looked up on Scryfall. `#c=` confirmation links are rejected.
 - **Pasted decklists** (`decklist: {main, side}` in the request) are turned into a
-  v1 builder link (plain text, no tokens) by `buildShareLink`, carrying our
-  budgets/format and any name found in the text, then checked exactly like a
+  v1 builder link (plain text, no tokens) by `buildShareLink`, carrying the
+  group's budgets/format and any name found in the text, then checked exactly like a
   pasted link. The builder opens these links as-is.
 - **ManaBox links** (`manabox.app/decks/<id>`): the edge function fetches the page
   (no CORS, so server-side only) and reads the deck from the `<astro-island>`
@@ -53,34 +100,39 @@ we store their share links and link back out rather than rendering decks here.
   the export date for admin imports. ManaBox's displayed TCGplayer prices are
   lower than TCG Mid, so its totals don't match ours. This relies on ManaBox's
   page structure, which may change.
-- **Private lists:** `mtg_settings.private_by_default` makes new submissions
+- **Private lists:** a group's `private_by_default` makes new submissions to it
   `is_public = false`. RLS lets a row be read only if it's public, it's yours, or
-  you're an admin, so a private deck's existence and contents are hidden from
-  everyone else. Changing visibility goes through `mtg_set_public`: owners can
-  publish their own deck but never hide it again (one-way); admins can do either. `mtg_publish_all` lets admins publish everything (e.g.
-  after an event). Duplicate/refresh matching only considers listings the
-  submitter can see, so submitting the same 75 as someone's private deck makes
+  you're an admin of its group, so a private deck's existence and contents are
+  hidden from everyone else (including other groups' admins). Changing visibility
+  goes through `mtg_set_public`: owners can publish their own deck but never hide
+  it again (one-way); the group's admins can do either. `mtg_publish_all(gid)`
+  lets a group's admins publish all of that group's decks (e.g. after an event). Duplicate/refresh matching only considers listings the
+  submitter can see (and, for refreshing, only ones in the same group), so submitting the same 75 as someone's private deck makes
   a separate listing rather than revealing or refreshing theirs. Turning the
   setting on or off doesn't change existing decks.
 - **Validity:** a deck that is legal and within budget on the day it is submitted
-  is valid from that day for `validity_months`, clamped to month end. It stays
+  is valid from that day for its group's `validity_months`, clamped to month end. It stays
   valid even if prices rise later.
 - **No longer legal:** the admin "Check legality" action (`action: 'legality'`)
-  re-checks every unexpired listing against today's legality data, in the format
+  re-checks every unexpired listing of one group against today's legality data, in the format
   the listing was validated under, and stores the offending cards in
   `illegal_cards` (empty = fine). It only flags definite banned / not legal /
   restricted-over-1 answers, and clears the flag on decks that are legal again.
   The page treats a flagged deck like an expired one (hidden unless "Show
   expired and no longer legal" is ticked) and shows it as not valid, with the
   cards, under "My decks". It isn't scheduled: an admin runs it after a ban.
+  Every row stores its full card list, so a sideboard-only listing is flagged
+  along with the main deck it builds on.
   A successful refresh clears the flag. Admin imports that overrode a legality
   problem get flagged by the next check.
-- **Admin import:** an admin enters an approved-on date, or uses the date the link was exported (`x.t` in the link; editable by whoever made it, so admin-only). The budget, legality and
+- **Admin import:** a group's admin enters an approved-on date, or uses the date the link was exported (`x.t` in the link; editable by whoever made it, so admin-only). The budget, legality and
   unpriced checks are skipped, validity runs from that date, and the deck is
   flagged `imported`.
 - **Same 75:** `deck_hash` is the SHA-256 of the sorted, lower-cased
-  `qty name` lines for main and side.
-  - Resubmitting a deck that is still valid and passes today refreshes the
+  `qty name` lines for main and side (`main_hash`: the main lines alone). The
+  admin "Recompute colours & fingerprints" action re-derives both, and colours,
+  for one group's listings.
+  - Resubmitting a deck that is still valid in the same group and passes today refreshes the
     existing entry (new window from today, totals re-priced, `refresh_count`
     bumped) rather than adding a row. Submitters can do this in one click from
     "My decks" (`refreshId` in the request).

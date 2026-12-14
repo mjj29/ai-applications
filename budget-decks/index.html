@@ -10,6 +10,7 @@
 <body>
 <header id="topbar">
   <h1>Budget Decks</h1>
+  <nav id="groups" aria-label="Group"></nav>
   <div id="rules" class="muted"></div>
   <div id="auth-bar"></div>
 </header>
@@ -17,7 +18,7 @@
 <main>
   <!-- ── Submit ─────────────────────────────────────────────────────────── -->
   <section id="submit" class="panel">
-    <h2>Submit a deck</h2>
+    <h2>Submit a deck to <span class="group-name"></span></h2>
     <p class="muted">
       Build your deck in the
       <a href="https://toskicologist.github.io/MTG-draft-sets-infographics/budgetdeckbuilder.html" target="_blank" rel="noopener">Budget Deckbuilder</a>,
@@ -28,6 +29,7 @@
       Only true basic lands are free (snow-covered basics count).
       Note ManaBox's own totals use different TCGplayer prices and are often lower than the TCG Mid used here.
     </p>
+    <p class="muted" id="submit-blurb"></p>
     <form id="submit-form" autocomplete="off">
       <div class="row" role="radiogroup" aria-label="Submit as">
         <label class="cbx"><input type="radio" name="f-mode" value="link" checked> Share link</label>
@@ -63,9 +65,9 @@
 
   <!-- ── Mine ───────────────────────────────────────────────────────────── -->
   <section id="mine" class="panel hidden">
-    <h2>My decks</h2>
-    <p class="muted">Refreshing re-checks a deck against today's prices. If it still passes,
-      it's valid for another <span class="validity-months">6</span> months from today.
+    <h2>My decks <span class="muted small">across all groups</span></h2>
+    <p class="muted">Refreshing re-checks a deck against today's prices and its own group's rules. If it still passes,
+      it's valid from today for as long as that group allows.
       A deck marked not valid contains a card that has since been banned or left the format: submit an updated list to replace it.</p>
     <div id="mine-list"></div>
   </section>
@@ -75,6 +77,7 @@
     <div class="list-head">
       <h2>Decks <span id="count" class="muted"></span></h2>
       <div class="filters">
+        <div class="seg" id="scope" role="radiogroup" aria-label="Which decks"></div>
         <input id="q" type="search" placeholder="Search deck, pilot or card">
         <div id="color-filter" title="Show decks containing all selected colours (C = colourless)"></div>
         <select id="sort">
@@ -89,10 +92,11 @@
     <div id="decks"><p class="muted">Loading…</p></div>
   </section>
 
-  <!-- ── Admin ──────────────────────────────────────────────────────────── -->
+  <!-- ── Group admin ────────────────────────────────────────────────────── -->
   <section id="admin" class="panel admin-only hidden">
-    <h2>Admin</h2>
+    <h2><span class="group-name"></span> admin</h2>
     <form id="settings-form" class="grid">
+      <label>Group name <input id="s-name" type="text" maxlength="60" required></label>
       <label>Main budget ($) <input id="s-bm" type="number" step="0.01" min="0" required></label>
       <label>Sideboard budget ($) <input id="s-bs" type="number" step="0.01" min="0" required></label>
       <label>Format
@@ -104,12 +108,14 @@
       <label>Valid for (months) <input id="s-vm" type="number" min="1" max="120" required></label>
       <label>Minimum main deck <input id="s-min" type="number" min="0" required></label>
       <label>Maximum sideboard <input id="s-max" type="number" min="0" required></label>
+      <label class="cbx wide"><input type="checkbox" id="s-sidereg">
+        Allow a new sideboard on its own: if a listed main deck has gone over budget since, it isn't re-checked and the new sideboard expires with the original listing</label>
       <label class="cbx wide"><input type="checkbox" id="s-private">
-        Keep new decks private until published (only the submitter and admins can see them)</label>
+        Keep new decks private until published (only the submitter and this group's admins can see them)</label>
       <div class="row"><button class="btn btn-primary">Save settings</button>
-        <span class="muted">Changes apply to new submissions only.</span></div>
+        <span class="muted">Applies to this group only: to its new submissions, and straight away to which decks from other groups are legal here.</span></div>
     </form>
-    <h3>Admins</h3>
+    <h3>Admins of this group</h3>
     <ul id="admins"></ul>
     <form id="admin-form" class="row">
       <input id="a-email" type="email" placeholder="Email of someone who has signed in" required>
@@ -118,16 +124,36 @@
     <h3>Maintenance</h3>
     <div class="row">
       <button class="btn" id="btn-recolor">Recompute colours &amp; fingerprints</button>
-      <span class="muted">Re-derives every listing's colours and "same 75" fingerprint from its cards (after a change to those rules).</span>
+      <span class="muted">Re-derives the colours and the "same main deck" / "same 75" fingerprints of this group's listings from their cards (after a change to those rules, or to group older listings by main deck).</span>
     </div>
     <div class="row">
       <button class="btn" id="btn-legality">Check legality of listed decks</button>
-      <span class="muted">Marks unexpired decks containing cards that are no longer legal (e.g. after a ban) as not valid, which hides them like expired decks. Clears the mark on decks that are legal again.</span>
+      <span class="muted">Marks this group's unexpired decks containing cards that are no longer legal (e.g. after a ban) as not valid, which hides them like expired decks. Clears the mark on decks that are legal again. Sideboard-only listings are flagged along with the main deck they build on.</span>
     </div>
     <div class="row">
       <button class="btn" id="btn-publish-all">Publish all hidden decks</button>
-      <span class="muted">Makes every private deck public, e.g. after the event.</span>
+      <span class="muted" id="publish-hint"></span>
     </div>
+  </section>
+
+  <!-- ── Site owner ─────────────────────────────────────────────────────── -->
+  <section id="owner" class="panel owner-only hidden">
+    <h2>Groups <span class="muted small">site owners only</span></h2>
+    <table class="groups"><thead><tr><th>Group</th><th>Rules</th><th>Admins</th><th>Decks</th></tr></thead><tbody id="group-rows"></tbody></table>
+    <form id="group-form" class="row">
+      <input id="g-name" type="text" maxlength="60" placeholder="New group name" required>
+      <input id="g-slug" type="text" maxlength="40" pattern="[a-z0-9][a-z0-9\-]*" placeholder="Link name (optional)"
+        title="Lower-case letters, digits and hyphens. Used in ?g=… links and can't be changed later.">
+      <button class="btn">Add group</button>
+      <span class="muted">Starts with default rules and no admins of its own.</span>
+    </form>
+    <h3>Site owners</h3>
+    <p class="muted">Site owners can create groups and are admins of every group.</p>
+    <ul id="owners"></ul>
+    <form id="owner-form" class="row">
+      <input id="o-email" type="email" placeholder="Email of someone who has signed in" required>
+      <button class="btn">Add site owner</button>
+    </form>
   </section>
 </main>
 

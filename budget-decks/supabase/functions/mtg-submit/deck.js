@@ -472,7 +472,7 @@ function titleCase(s) {
 
 /**
  * Decode, rebuild and price the deck in a share link against today's data.
- * settings: { format, budget_main, budget_side, min_main, max_side }
+ * settings: { format, budget_main, budget_side, min_main, max_side } — a group's rules.
  */
 export async function analyseLink(url, settings) {
   const { state, link } = decodeShareLink(url);
@@ -500,7 +500,7 @@ export async function analyseLink(url, settings) {
     format,
     priceDate: data.meta.generatedAt,
     main, side,
-    hash: await deckHash(main.rows, side.rows, n => canonicalName(n, data)),
+    ...await deckHashes(main.rows, side.rows, n => canonicalName(n, data)),
     problems: findProblems(main, side, settings),
   };
 }
@@ -529,9 +529,9 @@ export function findProblems(main, side, settings) {
   if (side.count > settings.max_side)
     out.push({ kind: 'count', text: `Sideboard has ${side.count} cards (maximum ${settings.max_side})` });
   if (main.total > Number(settings.budget_main) + 1e-9)
-    out.push({ kind: 'budget', text: `Main deck costs $${main.total.toFixed(2)} — over the $${Number(settings.budget_main).toFixed(2)} budget by $${(main.total - settings.budget_main).toFixed(2)}` });
+    out.push({ kind: 'budget', board: 'main', text: `Main deck costs $${main.total.toFixed(2)} — over the $${Number(settings.budget_main).toFixed(2)} budget by $${(main.total - settings.budget_main).toFixed(2)}` });
   if (side.total > Number(settings.budget_side) + 1e-9)
-    out.push({ kind: 'budget', text: `Sideboard costs $${side.total.toFixed(2)} — over the $${Number(settings.budget_side).toFixed(2)} budget by $${(side.total - settings.budget_side).toFixed(2)}` });
+    out.push({ kind: 'budget', board: 'side', text: `Sideboard costs $${side.total.toFixed(2)} — over the $${Number(settings.budget_side).toFixed(2)} budget by $${(side.total - settings.budget_side).toFixed(2)}` });
   return out;
 }
 
@@ -560,25 +560,33 @@ export async function illegalCards(cards, format) {
   return out.sort();
 }
 
-// Identity of "this exact 75": order- and case-insensitive, and by canonical card
-// name, so "Bloomvine Regent" and "Bloomvine Regent // Claim Territory" match.
-async function deckHash(mainRows, sideRows, canon = norm) {
+// Identity of "this exact 75" (hash) and of its main deck alone (mainHash): order-
+// and case-insensitive, and by canonical card name, so "Bloomvine Regent" and
+// "Bloomvine Regent // Claim Territory" match. Listings sharing a mainHash are
+// the same main deck with different sideboards.
+async function deckHashes(mainRows, sideRows, canon = norm) {
   const board = rows => {
     const m = new Map();
     for (const r of rows) m.set(canon(r.name), (m.get(canon(r.name)) || 0) + r.qty);
     return [...m].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([n, q]) => `${q} ${n}`).join('\n');
   };
-  const text = board(mainRows) + '\n--side--\n' + board(sideRows);
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  const sha = async text => {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  };
+  const main = board(mainRows);
+  return { hash: await sha(main + '\n--side--\n' + board(sideRows)), mainHash: await sha(main) };
 }
 
-/** Re-derive a stored listing's deck_hash from its cards ({ main:[[qty,name,…]], side }). */
-export async function storedDeckHash(cards) {
+/** Re-derive a stored listing's fingerprints from its cards ({ main:[[qty,name,…]], side }): { hash, mainHash }. */
+export async function storedHashes(cards) {
   const data = await loadPriceData();
   const rows = b => (cards?.[b] ?? []).map(([qty, name]) => ({ qty, name }));
-  return deckHash(rows('main'), rows('side'), n => canonicalName(n, data));
+  return deckHashes(rows('main'), rows('side'), n => canonicalName(n, data));
 }
+
+/** Re-derive a stored listing's deck_hash from its cards. */
+export const storedDeckHash = async cards => (await storedHashes(cards)).hash;
 
 // ─── Colours & featured card (Scryfall) ──────────────────────────────────────
 

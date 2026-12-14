@@ -37,6 +37,13 @@ h4 { font-size: 0.85rem; margin: 0.6rem 0 0.2rem; color: var(--text-muted); }
 }
 #topbar h1 { font-size: 1.15rem; color: var(--accent); }
 #rules { flex: 1; font-size: 0.9rem; }
+#groups { display: flex; gap: 0.25rem; flex-wrap: wrap; }
+.tab {
+  background: none; color: var(--text-muted); border: 1px solid transparent; border-radius: 999px;
+  padding: 0.2rem 0.8rem; font: inherit; font-size: 0.9rem; cursor: pointer;
+}
+.tab:hover { color: var(--text); }
+.tab.on { color: var(--text); background: var(--surface2); border-color: var(--border); }
 #auth-bar { display: flex; align-items: center; gap: 0.4rem; }
 .auth-user { display: flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; }
 .auth-avatar { width: 24px; height: 24px; border-radius: 50%; }
@@ -62,7 +69,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 #f-link, #list-fields textarea { width: 100%; }
 #list-fields { display: flex; flex-direction: column; gap: 0.5rem; }
 #list-fields textarea { font-family: var(--font-mono, monospace); font-size: 0.85rem; resize: vertical; }
-#f-notes, #a-email { flex: 1; }
+#f-notes, #a-email, #o-email, #g-name, #g-slug { flex: 1; }
 .cbx { display: inline-flex; gap: 0.35rem; align-items: center; font-size: 0.88rem; cursor: pointer; }
 
 .btn {
@@ -82,6 +89,13 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .badge.ok   { color: var(--green);  border-color: color-mix(in srgb, var(--green) 50%, transparent); }
 .badge.warn { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 50%, transparent); }
 .badge.bad  { color: var(--red);    border-color: color-mix(in srgb, var(--red) 50%, transparent); }
+.badge.origin { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+
+/* Segmented control (which groups' decks to list) */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.seg button { background: var(--bg); color: var(--text-muted); border: 0; padding: 0.4rem 0.7rem; font: inherit; font-size: 0.85rem; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--accent-dim); color: #fff; }
 
 /* ─── Result ───────────────────────────────────────────────────────────────── */
 .result { margin-top: 0.8rem; padding: 0.8rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg2); font-size: 0.9rem; }
@@ -117,6 +131,13 @@ table.cards tr.illegal td { color: var(--red); }
   background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
 }
 .deck.expired { opacity: 0.55; }
+.deck.foreign { border-style: dashed; }   /* headed by a deck from another group */
+/* Under a card: its other sideboards, why it isn't legal here, what's hidden */
+.deck .extra { grid-column: 1 / -1; border-top: 1px solid var(--border); padding: 0.4rem 0.8rem; font-size: 0.85rem; background: var(--surface); }
+.variant { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding: 0.15rem 0; }
+.variant.off { opacity: 0.55; }
+.variant .deck-actions { margin-left: auto; }
+.why { color: var(--yellow); }
 .deck .art { align-self: stretch; min-height: 70px; background: var(--surface2) center / cover no-repeat; }
 .deck .body { padding: 0.5rem 0; min-width: 0; }
 .deck .title { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; font-weight: 600; }
@@ -133,8 +154,11 @@ form.grid .wide { grid-column: 1 / -1; color: var(--text); flex-direction: row; 
 .mine-result { flex-basis: 100%; margin-top: 0.3rem; }
 #import-detail { display: flex; flex-direction: column; gap: 0.5rem; }
 
-#admins { list-style: none; margin-bottom: 0.5rem; }
-#admins li { display: flex; gap: 0.5rem; align-items: center; padding: 0.2rem 0; font-size: 0.9rem; }
+#admins, #owners { list-style: none; margin-bottom: 0.5rem; }
+#admins li, #owners li { display: flex; gap: 0.5rem; align-items: center; padding: 0.2rem 0; font-size: 0.9rem; }
+table.groups { border-collapse: collapse; width: 100%; font-size: 0.88rem; margin-bottom: 0.6rem; }
+table.groups th, table.groups td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--surface2); vertical-align: top; }
+table.groups th { color: var(--text-muted); font-weight: 400; }
 
 #flash {
   position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%);
@@ -147,9 +171,10 @@ form.grid .wide { grid-column: 1 / -1; color: var(--text); flex-direction: row; 
 
 @media (max-width: 600px) {
   main { padding: 0.75rem; }
-  .deck { grid-template-columns: 64px 1fr; }
-  .deck .side { grid-column: 2; flex-direction: row; align-items: center; padding: 0 0.8rem 0.5rem 0; }
+  .deck { grid-template-columns: 64px minmax(0, 1fr); }
+  .deck .side { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 0 0.8rem 0.5rem 0; }
+  .deck .deck-actions { flex-wrap: wrap; }
   .deck .art { grid-row: span 2; }
   .filters { width: 100%; }
-  #q { flex: 1; }
+  #q { flex: 1; min-width: 9rem; }
 }
