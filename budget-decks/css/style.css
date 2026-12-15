@@ -119,7 +119,7 @@ table.cards tr.illegal td { color: var(--red); }
 .list-head h2 { margin: 0; }
 .list-head h2 .muted { font-size: 0.85rem; font-weight: 400; }
 .filters { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-#color-filter { display: flex; gap: 2px; }
+#color-filter, .color-filter { display: flex; gap: 2px; }
 .pipbtn { background: none; border: 1px solid transparent; border-radius: 50%; padding: 2px; cursor: pointer; opacity: 0.45; line-height: 0; }
 .pipbtn.on { opacity: 1; border-color: var(--accent); }
 .pip { width: 18px; height: 18px; vertical-align: middle; }
@@ -149,14 +149,27 @@ table.cards tr.illegal td { color: var(--red); }
 .deck .key { margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deck .side { display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; padding: 0.5rem 0.8rem 0.5rem 0; }
 
-.mine-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.35rem 0; border-bottom: 1px solid var(--surface2); }
+/* Details on the left (wrapping), buttons on the right; a refresh result goes underneath */
+.mine-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.3rem 0.5rem; padding: 0.35rem 0; border-bottom: 1px solid var(--surface2); }
+.mine-info { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; }
 .mine-row:last-child { border-bottom: none; }
 .mine-row.expired { opacity: 0.55; }
-.mine-row > a { font-weight: 600; }
-.mine-row .mine-actions { margin-left: auto; display: flex; gap: 0.35rem; }
+.mine-info a.name { font-weight: 600; }
+/* A main deck's rows: the head listing, then its other sideboards indented */
+.mine-deck { border-bottom: 1px solid var(--surface2); }
+.mine-deck:last-child { border-bottom: none; }
+.mine-deck .mine-row { border-bottom: none; }
+/* "My decks" folds away to its heading */
+.fold { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.fold::before { content: '▾'; display: inline-block; width: 1.1em; color: var(--text-muted); }
+.collapsed .fold::before { content: '▸'; }
+#mine.collapsed .filters, #mine.collapsed > p, #mine.collapsed #mine-list { display: none; }
+#mine.collapsed .list-head { margin-bottom: 0; }
+.mine-row.sub { padding: 0.15rem 0 0.3rem 1.6rem; font-size: 0.9rem; }
+.mine-row .mine-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; }
 .deck .deck-actions { display: flex; gap: 0.35rem; }
 form.grid .wide { grid-column: 1 / -1; color: var(--text); flex-direction: row; }
-.mine-result { flex-basis: 100%; margin-top: 0.3rem; }
+.mine-result { grid-column: 1 / -1; margin-top: 0.3rem; }
 #import-detail { display: flex; flex-direction: column; gap: 0.5rem; }
 
 #admins, #owners { list-style: none; margin-bottom: 0.5rem; }
@@ -181,5 +194,7 @@ table.groups th { color: var(--text-muted); font-weight: 400; }
   .deck .deck-actions { flex-wrap: wrap; }
   .deck .art { grid-row: span 2; }
   .filters { width: 100%; }
-  #q { flex: 1; min-width: 9rem; }
+  #q, #mine-q { flex: 1; min-width: 9rem; }
+  .mine-row { grid-template-columns: minmax(0, 1fr); }
+  .mine-row .mine-actions { justify-content: flex-start; }
 }

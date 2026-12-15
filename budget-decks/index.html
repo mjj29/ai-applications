@@ -65,7 +65,19 @@
 
   <!-- ── Mine ───────────────────────────────────────────────────────────── -->
   <section id="mine" class="panel hidden">
-    <h2>My decks <span class="muted small">across all groups</span></h2>
+    <div class="list-head">
+      <h2><button type="button" id="mine-toggle" class="fold" aria-expanded="true" aria-controls="mine-list" title="Show or hide your decks">My decks</button> <span id="mine-count" class="muted"></span></h2>
+      <div class="filters">
+        <input id="mine-q" type="search" placeholder="Search deck or card">
+        <div id="mine-color-filter" class="color-filter" title="Show decks containing all selected colours (C = colourless)"></div>
+        <select id="mine-sort">
+          <option value="expiry">Expires latest</option>
+          <option value="newest">Newest</option>
+          <option value="name">Name</option>
+        </select>
+        <label class="cbx"><input type="checkbox" id="mine-show-expired" checked> Show expired and no longer legal</label>
+      </div>
+    </div>
     <p class="muted">Refreshing re-checks a deck against today's prices and its own group's rules. If it still passes,
       it's valid from today for as long as that group allows.
       A deck marked not valid contains a card that has since been banned or left the format: submit an updated list to replace it.</p>

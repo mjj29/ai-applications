@@ -24,11 +24,14 @@ const pip = c => `<img class="pip" src="https://svgs.scryfall.io/card-symbols/${
 const cap = s => String(s ?? '').replace(/^./, c => c.toUpperCase());
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 // Flagged by the admin legality check: a card in it has been banned or left the format.
+// Flagged by the admin legality check: a card in it has been banned or left the format.
+const flagged = d => (d.illegal_cards?.length ?? 0) > 0;
 const illegalText = d => (d.illegal_cards ?? []).join(', ');
 const deckName = d => d.deck_name || (d.featured ? `${d.featured.name} deck` : 'Untitled deck');
 const COLORS = ['W', 'U', 'B', 'R', 'G', 'C'];
 const GROUP_KEY = 'budget-decks-group';
 const SIMILAR_KEY = 'budget-decks-group-similar';
+const MINE_KEY = 'budget-decks-mine-collapsed';
 
 const state = {
   user: null, owner: false, adminGroups: new Set(),   // site owner / ids of groups this user is an admin of
@@ -36,6 +39,7 @@ const state = {
   scope: 'own',                                       // own | legal | all: which groups' decks to list
   decks: [],                                          // every listing this user may see, in every group
   colorFilter: new Set(),
+  mineColors: new Set(),       // colour filter of "My decks"
 };
 
 const G = () => state.groups.find(g => g.id === state.groupId);
@@ -450,15 +454,23 @@ async function refreshDecks() {
   if (state.owner) renderGroupTable();
 }
 
+// A row of colour pips toggling membership of `set`: the deck list's and the one in "My decks".
+function colourFilter(elId, set, rerender) {
+  const el = $(elId);
+  const draw = () => {
+    el.innerHTML = COLORS.map(c =>
+      `<button type="button" class="pipbtn${set.has(c) ? ' on' : ''}" data-c="${c}">${pip(c)}</button>`).join('');
+    el.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', () => {
+      const c = b.dataset.c;
+      set.has(c) ? set.delete(c) : set.add(c);
+      draw(); rerender();
+    }));
+  };
+  draw();
+}
 function renderColorFilter() {
-  const el = $('color-filter');
-  el.innerHTML = COLORS.map(c =>
-    `<button type="button" class="pipbtn${state.colorFilter.has(c) ? ' on' : ''}" data-c="${c}">${pip(c)}</button>`).join('');
-  el.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', () => {
-    const c = b.dataset.c;
-    state.colorFilter.has(c) ? state.colorFilter.delete(c) : state.colorFilter.add(c);
-    renderColorFilter(); renderDecks();
-  }));
+  colourFilter('color-filter', state.colorFilter, renderDecks);
+  colourFilter('mine-color-filter', state.mineColors, () => renderMine(todayUTC()));
 }
 
 function matches(d, q) {
@@ -575,38 +587,83 @@ function renderDecks() {
   }));
 }
 
-// Every listing of the signed-in user, in whichever group, judged in its own group.
+// One listing in "My decks", judged in its own group. `sub` rows are further sideboards of the main deck above.
+function mineRow(d, today, byId, sub, sides = 0) {
+  const home = byId[d.group_id];
+  const expired = d.valid_until < today;
+  const illegal = !expired && flagged(d);
+  const also = state.groups.filter(x => x.id !== d.group_id && statusIn(d, x, byId, today).state === 'valid').map(x => x.name);
+  const elsewhere = also.length ? ` · legal in ${also.join(', ')} too`
+    : !expired && !illegal && state.groups.length > 1 ? ' · not legal in other groups' : '';
+  return `
+    <div class="mine-row${sub ? ' sub' : ''}${expired || illegal ? ' expired' : ''}">
+      <span class="mine-info">
+      ${sub ? `<span>↳ <a href="${esc(d.link)}" target="_blank" rel="noopener">Sideboard</a></span>`
+        : `<span class="pips">${d.colors ? [...d.colors].map(pip).join('') : pip('C')}</span>
+           <a class="name" href="${esc(d.link)}" target="_blank" rel="noopener">${esc(deckName(d))}</a>
+           ${sides > 1 ? `<span class="badge" title="Your registrations sharing this main deck">${plural(sides, 'sideboard')}</span>` : ''}`}
+      <span class="badge origin" title="Submitted to and managed by this group">${esc(home?.name ?? 'Unknown group')}</span>
+      ${d.side_only ? `<span class="badge" title="${esc(sideOnlyTitle(d))}">sideboard only</span>` : ''}
+      <span class="muted small">${money(d.main_total)} / ${money(d.side_total)} · ${expired ? 'expired' : 'valid until'} ${fmtDate(d.valid_until)}${d.refreshed_at ? ` · refreshed ${fmtDate(d.refreshed_at.slice(0, 10))}` : ''}${esc(elsewhere)}</span>
+      ${illegal ? `<span class="badge bad" title="Hidden from the deck list until you submit an updated list">not valid: ${esc(illegalText(d))}</span>` : ''}
+      ${d.is_public !== false ? '' : '<span class="badge warn" title="Only you and this group\'s admins can see this deck">private</span>'}
+      </span>
+      <span class="mine-actions">
+        ${sub ? '' : `<button class="btn btn-sm" data-side="${esc(d.id)}" title="Keep this main deck, register a different sideboard in ${esc(G()?.name ?? '')}">New sideboard</button>`}
+        ${visibilityButton(d)}
+        ${expired ? '' : `<button class="btn btn-sm" data-refresh="${esc(d.id)}">Refresh</button>`}
+        ${d.is_public !== false ? '' : `<button class="btn btn-sm btn-danger" data-mine-del="${esc(d.id)}" title="Delete this deck. Only possible while it's private">Delete</button>`}
+      </span>
+      <div class="mine-result hidden" id="mr-${esc(d.id)}"></div>
+    </div>`;
+}
+
+// Every listing of the signed-in user, in whichever group, judged in its own
+// group, one block per main deck with its other sideboards beneath. Has its own
+// search, colour filter, sort and expired switch.
 function renderMine(today) {
   const mine = state.user ? state.decks.filter(d => d.submitted_by === state.user.id) : [];
   $('mine').classList.toggle('hidden', !mine.length);
   if (!mine.length) return;
-  mine.sort((a, b) => b.valid_until.localeCompare(a.valid_until));
+  $('mine-count').textContent = `${mine.length} across all groups`;
   const byId = groupsById();
-  $('mine-list').innerHTML = mine.map(d => {
-    const home = byId[d.group_id];
-    const expired = d.valid_until < today;
-    const illegal = !expired && (d.illegal_cards?.length ?? 0) > 0;
-    const also = state.groups.filter(x => x.id !== d.group_id && statusIn(d, x, byId, today).state === 'valid').map(x => x.name);
-    const elsewhere = also.length ? ` · legal in ${also.join(', ')} too`
-      : !expired && !illegal && state.groups.length > 1 ? ' · not legal in other groups' : '';
-    return `
-      <div class="mine-row${expired || illegal ? ' expired' : ''}">
-        <span class="pips">${d.colors ? [...d.colors].map(pip).join('') : pip('C')}</span>
-        <a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(deckName(d))}</a>
-        <span class="badge origin" title="Submitted to and managed by this group">${esc(home?.name ?? 'Unknown group')}</span>
-        ${d.side_only ? `<span class="badge" title="Only the sideboard was priced; the main deck keeps its validation from ${fmtDate(d.valid_from)}">sideboard only</span>` : ''}
-        <span class="muted small">${expired ? 'expired' : 'valid until'} ${fmtDate(d.valid_until)}${d.refreshed_at ? ` · refreshed ${fmtDate(d.refreshed_at.slice(0, 10))}` : ''}${esc(elsewhere)}</span>
-        ${illegal ? `<span class="badge bad" title="Hidden from the deck list until you submit an updated list">not valid: ${esc(illegalText(d))}</span>` : ''}
-        ${d.is_public !== false ? '' : '<span class="badge warn" title="Only you and this group\'s admins can see this deck">private</span>'}
-        <span class="mine-actions">
-          ${visibilityButton(d)}
-          ${expired ? '' : `<button class="btn btn-sm" data-refresh="${esc(d.id)}">Refresh</button>`}
-          ${d.is_public !== false ? '' : `<button class="btn btn-sm btn-danger" data-mine-del="${esc(d.id)}" title="Delete this deck. Only possible while it's private">Delete</button>`}
-        </span>
-        <div class="mine-result hidden" id="mr-${esc(d.id)}"></div>
-      </div>`;
-  }).join('');
+  const q = $('mine-q').value.trim().toLowerCase(), want = state.mineColors, showExpired = $('mine-show-expired').checked;
+  const live = d => d.valid_until >= today && !flagged(d);
+
+  const mains = new Map();
+  for (const d of mine) {
+    const key = d.main_hash ?? `id:${d.id}`;
+    if (!mains.has(key)) mains.set(key, []);
+    mains.get(key).push(d);
+  }
+  // Within a main deck: valid sideboards first, latest expiry first.
+  const blocks = [...mains.values()].map(all => {
+    all.sort((a, b) => live(b) - live(a) || b.valid_until.localeCompare(a.valid_until));
+    return { all, shown: all.filter(d => showExpired || live(d)) };
+  }).filter(m => m.shown.length &&
+    [...want].every(c => c === 'C' ? m.shown[0].colors === '' : m.shown[0].colors.includes(c)) &&
+    m.all.some(d => matches(d, q)));
+
+  const top = m => m.shown[0];
+  const sorts = {
+    expiry: (a, b) => top(b).valid_until.localeCompare(top(a).valid_until),
+    newest: (a, b) => top(b).created_at.localeCompare(top(a).created_at),
+    name:   (a, b) => deckName(top(a)).localeCompare(deckName(top(b))),
+  };
+  blocks.sort(sorts[$('mine-sort').value]);
+
+  const hiddenSides = m => m.all.length - m.shown.length;
+  $('mine-list').innerHTML = blocks.length ? blocks.map(m => `
+    <div class="mine-deck">
+      ${m.shown.map((d, i) => mineRow(d, today, byId, i > 0, m.all.length)).join('')}
+      ${hiddenSides(m) ? `<div class="mine-row sub muted small"><span class="mine-info">${plural(hiddenSides(m), 'more sideboard')} expired or no longer legal</span></div>` : ''}
+    </div>`).join('') : '<p class="muted">No decks match.</p>';
+
   $('mine-list').querySelectorAll('[data-refresh]').forEach(b => b.addEventListener('click', () => refreshMine(b)));
+  $('mine-list').querySelectorAll('[data-side]').forEach(b => b.addEventListener('click', () => {
+    const d = state.decks.find(x => x.id === b.dataset.side);
+    if (d) newSideboard(d);
+  }));
   bindVisibility($('mine-list'));
   // Submitters can delete their own decks until they're published (a database policy enforces this).
   $('mine-list').querySelectorAll('[data-mine-del]').forEach(b => b.addEventListener('click', async () => {
@@ -791,6 +848,18 @@ function deckCard(a, g) {
 }
 
 ['q', 'sort', 'show-expired'].forEach(id => $(id).addEventListener('input', renderDecks));
+// "My decks" folds away to its heading; the choice is remembered.
+function foldMine(collapsed) {
+  $('mine').classList.toggle('collapsed', collapsed);
+  $('mine-toggle').setAttribute('aria-expanded', String(!collapsed));
+}
+foldMine(localStorage.getItem(MINE_KEY) === 'yes');
+$('mine-toggle').addEventListener('click', () => {
+  const collapsed = !$('mine').classList.contains('collapsed');
+  localStorage.setItem(MINE_KEY, collapsed ? 'yes' : 'no');
+  foldMine(collapsed);
+});
+['mine-q', 'mine-sort', 'mine-show-expired'].forEach(id => $(id).addEventListener('input', () => renderMine(todayUTC())));
 $('group-similar').checked = localStorage.getItem(SIMILAR_KEY) !== 'off';
 $('group-similar').addEventListener('input', () => {
   localStorage.setItem(SIMILAR_KEY, $('group-similar').checked ? 'on' : 'off');
