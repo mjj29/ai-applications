@@ -105,7 +105,9 @@ we store their share links and link back out rather than rendering decks here.
   you're an admin of its group, so a private deck's existence and contents are
   hidden from everyone else (including other groups' admins). Changing visibility
   goes through `mtg_set_public`: owners can publish their own deck but never hide
-  it again (one-way); the group's admins can do either. `mtg_publish_all(gid)`
+  it again (one-way); the group's admins can do either. Owners can also delete
+  their own deck from "My decks" while it is still private (RLS delete policy);
+  once published, only the group's admins can delete it. `mtg_publish_all(gid)`
   lets a group's admins publish all of that group's decks (e.g. after an event). Duplicate/refresh matching only considers listings the
   submitter can see (and, for refreshing, only ones in the same group), so submitting the same 75 as someone's private deck makes
   a separate listing rather than revealing or refreshing theirs. Turning the
@@ -142,6 +144,21 @@ we store their share links and link back out rather than rendering decks here.
   Scryfall `/cards/collection`, looked up by front-face name.
 - **Featured card:** the priciest non-land card, with its Scryfall art crop.
 - **Key cards:** the most-played non-land cards.
+
+## Archetypes (display only)
+
+The deck list shows one card per archetype: main decks that differ by at most
+20 non-basic cards and where one deck's colours contain the other's (a splash
+matches; two shells in different colour pairs don't). Each main deck is compared
+with the archetype's earliest build, so small changes can't chain unrelated
+decks together. It's worked out in the page from the stored card lists
+(`js/archetypes.js`, checked by `node test/archetypes-test.mjs`): nothing is
+stored, and legality and expiry stay per listing. The card is headed by the best
+listing for the viewing group; other builds are listed beneath with what differs
+from it, each with its own sideboards. "Group similar decks" turns it off.
+
+`demo/` runs the real page against dummy data (`demo/stub-supabase.js` replaces
+`js/supabase.js` through an import map): serve the folder and open `/demo/`.
 
 ## Not done (possible follow-ups)
 

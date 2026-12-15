@@ -12,6 +12,7 @@ import {
 } from './supabase.js';
 // Shared with the edge function: is a listing legal in a group, and until when.
 import { statusIn } from '../supabase/functions/mtg-submit/rules.js';
+import { archetypes, mainCards, diff } from './archetypes.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -27,6 +28,7 @@ const illegalText = d => (d.illegal_cards ?? []).join(', ');
 const deckName = d => d.deck_name || (d.featured ? `${d.featured.name} deck` : 'Untitled deck');
 const COLORS = ['W', 'U', 'B', 'R', 'G', 'C'];
 const GROUP_KEY = 'budget-decks-group';
+const SIMILAR_KEY = 'budget-decks-group-similar';
 
 const state = {
   user: null, owner: false, adminGroups: new Set(),   // site owner / ids of groups this user is an admin of
@@ -475,7 +477,11 @@ const inScope = s => state.scope === 'all' || s.native || (state.scope === 'lega
  * its own main deck), each seen from group g. Per main deck: `all` its listings,
  * best for this group first (own valid, valid from elsewhere, then the rest;
  * latest expiry first), and `shown`, those passing the scope and expired filters.
+ * `colors`, `cards` and `since` are what archetypes() compares.
  */
+const rank = s => (s.state === 'valid' ? 0 : 2) + (s.native ? 0 : 1);
+const bestFirst = (a, b) => rank(a.s) - rank(b.s) || b.s.until.localeCompare(a.s.until);
+
 function mainDecks(g, today, showExpired) {
   const byId = groupsById(), mains = new Map();
   for (const d of state.decks) {
@@ -483,13 +489,28 @@ function mainDecks(g, today, showExpired) {
     if (!mains.has(key)) mains.set(key, { all: [] });
     mains.get(key).all.push({ d, s: statusIn(d, g, byId, today) });
   }
-  const rank = s => (s.state === 'valid' ? 0 : 2) + (s.native ? 0 : 1);
   const list = [...mains.values()];
   for (const m of list) {
-    m.all.sort((a, b) => rank(a.s) - rank(b.s) || b.s.until.localeCompare(a.s.until));
+    m.all.sort(bestFirst);
     m.shown = m.all.filter(x => inScope(x.s) && (showExpired || !stale(x.s)));
+    m.colors = m.all[0].d.colors ?? '';
+    m.cards = mainCards(m.all[0].d);
+    m.since = m.all.reduce((t, x) => x.d.created_at < t ? x.d.created_at : t, m.all[0].d.created_at);
   }
   return list;
+}
+
+/**
+ * Main decks gathered into the cards of the list: one per archetype (similar
+ * main decks, see archetypes.js), or one per main deck when grouping is off.
+ * `builds` are all its main decks; `shown`, those with something to show, the
+ * best for this group first. The first of those heads the card.
+ */
+function deckCards(mains, grouped) {
+  return (grouped ? archetypes(mains) : mains.map(m => [m])).map(builds => ({
+    builds,
+    shown: builds.filter(m => m.shown.length).sort((a, b) => bestFirst(a.shown[0], b.shown[0])),
+  }));
 }
 
 function renderDecks() {
@@ -500,11 +521,13 @@ function renderDecks() {
   const q = $('q').value.trim().toLowerCase();
   const want = state.colorFilter;
   const mains = mainDecks(g, today, showExpired);
-  const top = m => m.shown[0];
-  // Search and colours apply to the card as a whole: any of its sideboards may match the search.
-  const cards = mains.filter(m => m.shown.length &&
-    [...want].every(c => c === 'C' ? top(m).d.colors === '' : top(m).d.colors.includes(c)) &&
-    m.all.some(x => matches(x.d, q)));
+  const grouped = $('group-similar').checked;
+  const allCards = deckCards(mains, grouped);
+  const top = a => a.shown[0].shown[0];
+  // Search and colours apply to the card as a whole: any of its builds and sideboards may match the search.
+  const cards = allCards.filter(a => a.shown.length &&
+    [...want].every(c => c === 'C' ? top(a).d.colors === '' : top(a).d.colors.includes(c)) &&
+    a.builds.some(m => m.all.some(x => matches(x.d, q))));
 
   const total = d => Number(d.main_total) + Number(d.side_total);
   const sorts = {
@@ -525,7 +548,9 @@ function renderDecks() {
   const expired = n(s => s.native && s.state === 'expired'), illegal = n(s => s.native && s.state === 'illegal');
   const notLegal = n(s => s.state === 'notlegal');
   const hidden = state.decks.filter(d => d.group_id === g.id && d.is_public === false).length;
-  $('count').textContent = `${plural(own, 'main deck')} valid in ${g.name}` + (sides > own ? ` (${sides} sideboards)` : '') +
+  const kinds = allCards.filter(a => a.builds.some(m => m.all[0].s.native && m.all[0].s.state === 'valid')).length;
+  const detail = [grouped && kinds < own ? plural(own, 'main deck') : '', sides > own ? `${sides} sideboards` : ''].filter(Boolean).join(', ');
+  $('count').textContent = `${grouped && kinds < own ? plural(kinds, 'archetype') : plural(own, 'main deck')} valid in ${g.name}` + (detail ? ` (${detail})` : '') +
     (expired ? ` · ${expired} expired` : '') + (illegal ? ` · ${illegal} no longer legal` : '') + (hidden ? ` · ${hidden} private` : '') +
     (guests ? ` · ${guests} more from other groups legal here` : '') +
     (notLegal ? ` · ${notLegal} from other groups not legal here` : '');
@@ -537,7 +562,7 @@ function renderDecks() {
     $('decks').innerHTML = `<p class="muted">${esc(none)}</p>`;
     return;
   }
-  $('decks').innerHTML = cards.map(m => mainCard(m, g)).join('');
+  $('decks').innerHTML = cards.map(a => deckCard(a, g)).join('');
   bindVisibility($('decks'));
   $('decks').querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
     if (!confirm('Delete this submission permanently?')) return;
@@ -576,12 +601,20 @@ function renderMine(today) {
         <span class="mine-actions">
           ${visibilityButton(d)}
           ${expired ? '' : `<button class="btn btn-sm" data-refresh="${esc(d.id)}">Refresh</button>`}
+          ${d.is_public !== false ? '' : `<button class="btn btn-sm btn-danger" data-mine-del="${esc(d.id)}" title="Delete this deck. Only possible while it's private">Delete</button>`}
         </span>
         <div class="mine-result hidden" id="mr-${esc(d.id)}"></div>
       </div>`;
   }).join('');
   $('mine-list').querySelectorAll('[data-refresh]').forEach(b => b.addEventListener('click', () => refreshMine(b)));
   bindVisibility($('mine-list'));
+  // Submitters can delete their own decks until they're published (a database policy enforces this).
+  $('mine-list').querySelectorAll('[data-mine-del]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('Delete this private deck permanently?')) return;
+    b.disabled = true;
+    try { await deleteSubmission(b.dataset.mineDel); await refreshDecks(); flash('Deleted'); }
+    catch (err) { flash(err.message, 'err'); b.disabled = false; }
+  }));
 }
 
 // Publish / Hide: owners can publish their own decks, one-way; admins of the
@@ -676,8 +709,46 @@ function hiddenLine(m, g) {
   return `<div class="muted">${plural(hidden.length, 'more sideboard')} for this main deck not shown: ${esc(parts.join(', '))}</div>`;
 }
 
-/** One main deck: the best listing for this group up top, its other sideboards beneath. */
-function mainCard(m, g) {
+const sideButton = (d, g) => state.user
+  ? `<button class="btn btn-sm" data-side="${esc(d.id)}" title="Keep this main deck, register a different sideboard in ${esc(g.name)}">New sideboard</button>` : '';
+
+// How a build differs from the one heading its card, e.g. "3 cards different: +2 Skewer the Critics, −2 Rift Bolt, −1 Searing Blaze".
+function diffNote(m, head) {
+  const df = diff(head.cards, m.cards);
+  const plus = df.plus.map(([n, name]) => `+${n} ${name}`), minus = df.minus.map(([n, name]) => `−${n} ${name}`);
+  if (!plus.length && !minus.length) return '<span class="diff">only basic lands differ</span>';
+  // The biggest changes each way; the full list is in the tooltip.
+  const some = list => list.length > 3 ? [...list.slice(0, 2), '…'] : list;
+  const title = `Compared with ${deckName(head.shown[0].d)}: ${[...plus, ...minus].join(', ')}`;
+  return `<span class="diff" title="${esc(title)}">${plural(Math.ceil(df.count), 'card')} different: ${esc([...some(plus), ...some(minus)].join(', '))}</span>`;
+}
+
+/** Another build of the archetype: a similar main deck, with its own sideboards beneath. */
+function buildBlock(m, head, g) {
+  const [{ d, s }, ...rest] = m.shown;
+  return `<div class="build">
+    <div class="variant${s.state === 'valid' ? '' : ' off'}">
+      <span>◆ <a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(deckName(d))}</a> by <b>${esc(d.submitter_name || 'Anonymous')}</b></span>
+      <span class="muted">${money(d.main_total)} / ${money(d.side_total)}${m.all.length > 1 ? ` · ${plural(m.all.length, 'sideboard')}` : ''}${d.side_only ? ` · <span title="${esc(sideOnlyTitle(d))}">sideboard only</span>` : ''}</span>
+      ${originBadge(s)}${importedBadge(d)}${privateBadge(d)}
+      ${statusBadge(d, s, g)}
+      <span class="deck-actions">${sideButton(d, g)}${adminButtons(d)}</span>
+      ${diffNote(m, head)}
+      ${s.state === 'notlegal' ? `<span class="why">${esc(cap(s.why.join('; ')))}</span>` : ''}
+    </div>
+    ${rest.map(x => sideRow(x, g)).join('')}
+    ${hiddenLine(m, g)}
+  </div>`;
+}
+
+/**
+ * One card of the list: an archetype, or a single main deck. The best listing
+ * for this group heads it, with that main deck's other sideboards beneath, then
+ * the archetype's other builds.
+ */
+function deckCard(a, g) {
+  const [m, ...others] = a.shown;
+  const unseen = a.builds.length - a.shown.length;
   const [{ d, s }, ...rest] = m.shown;
   const pips = d.colors ? [...d.colors].map(pip).join('') : pip('C');
   const art = d.featured?.art ? `style="background-image:url('${esc(d.featured.art)}')"` : '';
@@ -685,6 +756,8 @@ function mainCard(m, g) {
     s.state === 'notlegal' ? `<div class="why">Not legal in ${esc(g.name)}: ${esc(s.why.join('; '))}.</div>` : '',
     rest.map(x => sideRow(x, g)).join(''),
     hiddenLine(m, g),
+    others.map(x => buildBlock(x, m, g)).join(''),
+    unseen ? `<div class="muted">${plural(unseen, 'more build')} of this archetype not shown (expired, no longer legal or from other groups)</div>` : '',
   ].join('');
   return `
     <article class="deck${s.state === 'valid' ? '' : ' expired'}${s.native ? '' : ' foreign'}">
@@ -693,6 +766,7 @@ function mainCard(m, g) {
         <div class="title">
           <span class="pips">${pips}</span>
           <a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(deckName(d))}</a>
+          ${a.builds.length > 1 ? `<span class="badge" title="Similar main decks, grouped as one archetype">${plural(a.builds.length, 'build')}</span>` : ''}
           ${m.all.length > 1 ? `<span class="badge" title="Registrations sharing this main deck">${plural(m.all.length, 'sideboard')}</span>` : ''}
           ${originBadge(s)}${importedBadge(d)}${privateBadge(d)}
         </div>
@@ -708,7 +782,7 @@ function mainCard(m, g) {
       <div class="side">
         ${statusBadge(d, s, g)}
         <span class="deck-actions">
-          ${state.user ? `<button class="btn btn-sm" data-side="${esc(d.id)}" title="Keep this main deck, register a different sideboard in ${esc(g.name)}">New sideboard</button>` : ''}
+          ${sideButton(d, g)}
           ${adminButtons(d)}
         </span>
       </div>
@@ -717,6 +791,11 @@ function mainCard(m, g) {
 }
 
 ['q', 'sort', 'show-expired'].forEach(id => $(id).addEventListener('input', renderDecks));
+$('group-similar').checked = localStorage.getItem(SIMILAR_KEY) !== 'off';
+$('group-similar').addEventListener('input', () => {
+  localStorage.setItem(SIMILAR_KEY, $('group-similar').checked ? 'on' : 'off');
+  renderDecks();
+});
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
 

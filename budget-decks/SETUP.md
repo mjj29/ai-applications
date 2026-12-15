@@ -104,3 +104,8 @@ python -m http.server 7433 --directory budget-decks
 same code the edge function uses, without touching the database.
 `node budget-decks/test/rules-test.mjs` runs the checks for the cross-group
 legality rules.
+`node budget-decks/test/archetypes-test.mjs` does the same for archetype grouping.
+
+`http://localhost:7433/demo/` is the real page running on dummy data, with no
+backend: use it to check layout changes. `?as=sam` (or `jo`, `tariq`, `priya`,
+`morgan`) picks who is signed in.

@@ -283,11 +283,16 @@ alter table public.mtg_submissions enable row level security;
 drop policy if exists "mtg_submissions: public read"  on public.mtg_submissions;
 drop policy if exists "mtg_submissions: admin delete" on public.mtg_submissions;
 drop policy if exists "mtg_submissions: read visible" on public.mtg_submissions;
+drop policy if exists "mtg_submissions: owner delete private" on public.mtg_submissions;
 -- Private (unpublished) decks are visible only to their submitter and their group's admins.
 create policy "mtg_submissions: read visible" on public.mtg_submissions for select
   using (is_public or submitted_by = auth.uid() or public.is_mtg_group_admin(group_id));
 create policy "mtg_submissions: admin delete" on public.mtg_submissions for delete
   using (public.is_mtg_group_admin(group_id));
+-- Submitters can delete their own decks while they are still private. Once a
+-- deck is published only its group's admins can remove it.
+create policy "mtg_submissions: owner delete private" on public.mtg_submissions for delete
+  using (submitted_by = auth.uid() and not is_public);
 
 -- Publish or hide one deck. Owners can publish their own (one-way: once public,
 -- only an admin can hide it again); admins of the deck's group can do either.

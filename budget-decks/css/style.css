@@ -137,6 +137,11 @@ table.cards tr.illegal td { color: var(--red); }
 .variant { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding: 0.15rem 0; }
 .variant.off { opacity: 0.55; }
 .variant .deck-actions { margin-left: auto; }
+/* Another build of the same archetype, with its own sideboards indented beneath */
+.build { border-top: 1px dashed var(--border); margin-top: 0.35rem; padding-top: 0.35rem; }
+.build > .variant ~ .variant, .build > .muted { padding-left: 1.2rem; }
+.deck .extra > .build:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.diff { flex-basis: 100%; color: var(--text-muted); padding-left: 1.2rem; }
 .why { color: var(--yellow); }
 .deck .art { align-self: stretch; min-height: 70px; background: var(--surface2) center / cover no-repeat; }
 .deck .body { padding: 0.5rem 0; min-width: 0; }
