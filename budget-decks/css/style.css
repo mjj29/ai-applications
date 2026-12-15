@@ -127,8 +127,8 @@ table.cards tr.illegal td { color: var(--red); }
 
 #decks { display: flex; flex-direction: column; gap: 0.5rem; }
 .deck {
-  display: grid; grid-template-columns: 96px 1fr auto; gap: 0.8rem; align-items: center;
-  background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+  display: grid; grid-template-columns: 96px 1fr auto; gap: 0 0.8rem; align-items: center;
+  background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius);
 }
 .deck.expired { opacity: 0.55; }
 .deck.foreign { border-style: dashed; }   /* headed by a deck from another group */
@@ -136,14 +136,30 @@ table.cards tr.illegal td { color: var(--red); }
 .deck .extra { grid-column: 1 / -1; border-top: 1px solid var(--border); padding: 0.4rem 0.8rem; font-size: 0.85rem; background: var(--surface); }
 .variant { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding: 0.15rem 0; }
 .variant.off { opacity: 0.55; }
-.variant .deck-actions { margin-left: auto; }
+.variant .menu { margin-left: auto; }
 /* Another build of the same archetype, with its own sideboards indented beneath */
 .build { border-top: 1px dashed var(--border); margin-top: 0.35rem; padding-top: 0.35rem; }
 .build > .variant ~ .variant, .build > .muted { padding-left: 1.2rem; }
 .deck .extra > .build:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
-.diff { flex-basis: 100%; color: var(--text-muted); padding-left: 1.2rem; }
+.diff { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
+/* The "▸ 3 builds · 4 sideboards" bar under a card opens its other builds and sideboards */
+.more-bar {
+  grid-column: 1 / -1; text-align: left; cursor: pointer; font: inherit; font-size: 0.8rem; color: var(--text-muted);
+  background: var(--surface); border: 0; border-top: 1px solid var(--border); padding: 0.25rem 0.8rem;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.deck.expandable { cursor: pointer; }
+.deck.expandable .extra { cursor: auto; }
+.more-bar[aria-expanded=true] { border-radius: 0; }
+.more-bar + .extra { border-top: 0; padding-top: 0.1rem; }
+.deck .extra:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+.more-bar:hover { color: var(--text); background: var(--surface2); }
+/* Longer instructions fold away under the form's one-line summary */
+details.how { margin-bottom: 0.8rem; font-size: 0.9rem; }
+details.how summary { cursor: pointer; color: var(--accent); width: fit-content; }
+details.how p { margin-top: 0.5rem; }
 .why { color: var(--yellow); }
-.deck .art { align-self: stretch; min-height: 70px; background: var(--surface2) center / cover no-repeat; }
+.deck .art { border-top-left-radius: var(--radius); align-self: stretch; min-height: 70px; background: var(--surface2) center / cover no-repeat; }
 .deck .body { padding: 0.5rem 0; min-width: 0; }
 .deck .title { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; font-weight: 600; }
 .deck .key { margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -166,8 +182,20 @@ table.cards tr.illegal td { color: var(--red); }
 #mine.collapsed .filters, #mine.collapsed > p, #mine.collapsed #mine-list { display: none; }
 #mine.collapsed .list-head { margin-bottom: 0; }
 .mine-row.sub { padding: 0.15rem 0 0.3rem 1.6rem; font-size: 0.9rem; }
-.mine-row .mine-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; }
-.deck .deck-actions { display: flex; gap: 0.35rem; }
+.deck:not(:has(.extra, .more-bar)) .art { border-bottom-left-radius: var(--radius); }
+
+/* ─── Row actions: a "⋯" that opens its buttons on hover, focus or tap ─────── */
+.menu { position: relative; display: inline-block; }
+.menu-btn { letter-spacing: 0.1em; line-height: 1.2; }
+.menu-items {
+  display: none; position: absolute; right: 0; top: 100%; z-index: 20; min-width: 9.5rem;
+  flex-direction: column; gap: 0.3rem; padding: 0.4rem;
+  background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.menu:hover .menu-items, .menu:focus-within .menu-items { display: flex; }
+.menu-items .btn { text-align: left; white-space: nowrap; background: var(--surface); }
+/* Lift the row whose menu is open above the rows that follow it */
+.deck:hover, .deck:focus-within, .variant:hover, .variant:focus-within, .mine-row:hover, .mine-row:focus-within { position: relative; z-index: 5; }
 form.grid .wide { grid-column: 1 / -1; color: var(--text); flex-direction: row; }
 .mine-result { grid-column: 1 / -1; margin-top: 0.3rem; }
 #import-detail { display: flex; flex-direction: column; gap: 0.5rem; }
@@ -191,10 +219,7 @@ table.groups th { color: var(--text-muted); font-weight: 400; }
   main { padding: 0.75rem; }
   .deck { grid-template-columns: 64px minmax(0, 1fr); }
   .deck .side { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 0 0.8rem 0.5rem 0; }
-  .deck .deck-actions { flex-wrap: wrap; }
   .deck .art { grid-row: span 2; }
   .filters { width: 100%; }
   #q, #mine-q { flex: 1; min-width: 9rem; }
-  .mine-row { grid-template-columns: minmax(0, 1fr); }
-  .mine-row .mine-actions { justify-content: flex-start; }
 }

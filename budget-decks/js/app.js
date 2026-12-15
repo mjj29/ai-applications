@@ -40,6 +40,7 @@ const state = {
   decks: [],                                          // every listing this user may see, in every group
   colorFilter: new Set(),
   mineColors: new Set(),       // colour filter of "My decks"
+  open: new Set(),             // deck-list cards whose other builds and sideboards are expanded
 };
 
 const G = () => state.groups.find(g => g.id === state.groupId);
@@ -498,7 +499,7 @@ function mainDecks(g, today, showExpired) {
   const byId = groupsById(), mains = new Map();
   for (const d of state.decks) {
     const key = d.main_hash ?? `id:${d.id}`;
-    if (!mains.has(key)) mains.set(key, { all: [] });
+    if (!mains.has(key)) mains.set(key, { key, all: [] });
     mains.get(key).all.push({ d, s: statusIn(d, g, byId, today) });
   }
   const list = [...mains.values()];
@@ -520,6 +521,7 @@ function mainDecks(g, today, showExpired) {
  */
 function deckCards(mains, grouped) {
   return (grouped ? archetypes(mains) : mains.map(m => [m])).map(builds => ({
+    key: builds[0].key,          // the earliest build: stable while the card is open
     builds,
     shown: builds.filter(m => m.shown.length).sort((a, b) => bestFirst(a.shown[0], b.shown[0])),
   }));
@@ -581,6 +583,14 @@ function renderDecks() {
     try { await deleteSubmission(b.dataset.del); await refreshDecks(); flash('Deleted'); }
     catch (err) { flash(err.message, 'err'); }
   }));
+  // A card with more builds or sideboards opens from its bar, or from a click
+  // anywhere on it that isn't a link, a button or one of the opened rows.
+  $('decks').querySelectorAll('[data-card]').forEach(card => card.addEventListener('click', e => {
+    if (e.target.closest('a, .menu, .extra, button:not(.more-bar)')) return;
+    const key = card.dataset.card;
+    state.open.has(key) ? state.open.delete(key) : state.open.add(key);
+    renderDecks();
+  }));
   $('decks').querySelectorAll('[data-side]').forEach(b => b.addEventListener('click', () => {
     const d = state.decks.find(x => x.id === b.dataset.side);
     if (d) newSideboard(d);
@@ -608,12 +618,11 @@ function mineRow(d, today, byId, sub, sides = 0) {
       ${illegal ? `<span class="badge bad" title="Hidden from the deck list until you submit an updated list">not valid: ${esc(illegalText(d))}</span>` : ''}
       ${d.is_public !== false ? '' : '<span class="badge warn" title="Only you and this group\'s admins can see this deck">private</span>'}
       </span>
-      <span class="mine-actions">
+      ${menu(`
         ${sub ? '' : `<button class="btn btn-sm" data-side="${esc(d.id)}" title="Keep this main deck, register a different sideboard in ${esc(G()?.name ?? '')}">New sideboard</button>`}
         ${visibilityButton(d)}
         ${expired ? '' : `<button class="btn btn-sm" data-refresh="${esc(d.id)}">Refresh</button>`}
-        ${d.is_public !== false ? '' : `<button class="btn btn-sm btn-danger" data-mine-del="${esc(d.id)}" title="Delete this deck. Only possible while it's private">Delete</button>`}
-      </span>
+        ${d.is_public !== false ? '' : `<button class="btn btn-sm btn-danger" data-mine-del="${esc(d.id)}" title="Delete this deck. Only possible while it's private">Delete</button>`}`)}
       <div class="mine-result hidden" id="mr-${esc(d.id)}"></div>
     </div>`;
 }
@@ -738,17 +747,22 @@ const sideOnlyTitle = d => `Only the sideboard was priced; the main deck keeps i
 const adminButtons = d => visibilityButton(d) +
   (adminOf(d.group_id) ? `<button class="btn btn-sm btn-danger" data-del="${esc(d.id)}">Delete</button>` : '');
 
+// Only what differs from the group being viewed is spelt out on a row: its
+// format, the budgets it was validated under, and an unusual deck size.
+const oddBudget = (d, g) => Number(d.budget_main) !== Number(g.budget_main) || Number(d.budget_side) !== Number(g.budget_side);
+const oddSize = (d, g) => d.main_count !== g.min_main || d.side_count !== g.max_side;
+
 /** Another sideboard registered for the same main deck. */
 function sideRow({ d, s }, g) {
   return `<div class="variant${s.state === 'valid' ? '' : ' off'}">
     <span>↳ <a href="${esc(d.link)}" target="_blank" rel="noopener">Sideboard</a> by <b>${esc(d.submitter_name || 'Anonymous')}</b></span>
-    <span class="muted">${d.side_count} cards · ${money(d.side_total)} of ${money(d.budget_side)} ·
+    <span class="muted">${d.side_count !== g.max_side ? `${d.side_count} cards · ` : ''}${money(d.side_total)}${oddBudget(d, g) ? ` of ${money(d.budget_side)}` : ''} ·
       ${d.side_only ? `<span title="${esc(sideOnlyTitle(d))}">sideboard only, ${fmtDate((d.refreshed_at ?? d.created_at).slice(0, 10))}</span>`
         : `whole deck checked ${fmtDate(d.valid_from)}, main ${money(d.main_total)}`}</span>
     ${originBadge(s)}${importedBadge(d)}${privateBadge(d)}
     ${statusBadge(d, s, g)}
     ${s.state === 'notlegal' ? `<span class="why">${esc(cap(s.why.join('; ')))}</span>` : ''}
-    <span class="deck-actions">${adminButtons(d)}</span>
+    ${menu(adminButtons(d))}
   </div>`;
 }
 
@@ -766,18 +780,21 @@ function hiddenLine(m, g) {
   return `<div class="muted">${plural(hidden.length, 'more sideboard')} for this main deck not shown: ${esc(parts.join(', '))}</div>`;
 }
 
+// A row's buttons, folded into a "⋯" that opens on hover, focus or tap. Nothing if there are none.
+const menu = buttons => !buttons.trim() ? '' : `<span class="menu">
+  <button type="button" class="btn btn-sm menu-btn" aria-label="Actions" aria-haspopup="true">⋯</button>
+  <span class="menu-items">${buttons}</span></span>`;
+
 const sideButton = (d, g) => state.user
   ? `<button class="btn btn-sm" data-side="${esc(d.id)}" title="Keep this main deck, register a different sideboard in ${esc(g.name)}">New sideboard</button>` : '';
 
-// How a build differs from the one heading its card, e.g. "3 cards different: +2 Skewer the Critics, −2 Rift Bolt, −1 Searing Blaze".
+// How far a build is from the one heading its card: "3 cards different", with the cards in the tooltip.
 function diffNote(m, head) {
   const df = diff(head.cards, m.cards);
-  const plus = df.plus.map(([n, name]) => `+${n} ${name}`), minus = df.minus.map(([n, name]) => `−${n} ${name}`);
-  if (!plus.length && !minus.length) return '<span class="diff">only basic lands differ</span>';
-  // The biggest changes each way; the full list is in the tooltip.
-  const some = list => list.length > 3 ? [...list.slice(0, 2), '…'] : list;
-  const title = `Compared with ${deckName(head.shown[0].d)}: ${[...plus, ...minus].join(', ')}`;
-  return `<span class="diff" title="${esc(title)}">${plural(Math.ceil(df.count), 'card')} different: ${esc([...some(plus), ...some(minus)].join(', '))}</span>`;
+  const items = [...df.plus.map(([n, name]) => `+${n} ${name}`), ...df.minus.map(([n, name]) => `−${n} ${name}`)];
+  if (!items.length) return '<span class="diff">only basic lands differ</span>';
+  // The cards themselves are in the tooltip.
+  return `<span class="diff" title="${esc(`Compared with ${deckName(head.shown[0].d)}: ${items.join(', ')}`)}">${plural(Math.ceil(df.count), 'card')} different</span>`;
 }
 
 /** Another build of the archetype: a similar main deck, with its own sideboards beneath. */
@@ -786,11 +803,10 @@ function buildBlock(m, head, g) {
   return `<div class="build">
     <div class="variant${s.state === 'valid' ? '' : ' off'}">
       <span>◆ <a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(deckName(d))}</a> by <b>${esc(d.submitter_name || 'Anonymous')}</b></span>
-      <span class="muted">${money(d.main_total)} / ${money(d.side_total)}${m.all.length > 1 ? ` · ${plural(m.all.length, 'sideboard')}` : ''}${d.side_only ? ` · <span title="${esc(sideOnlyTitle(d))}">sideboard only</span>` : ''}</span>
+      <span class="muted">${money(d.main_total)} / ${money(d.side_total)} · ${diffNote(m, head)}${m.all.length > 1 ? ` · ${plural(m.all.length, 'sideboard')}` : ''}${d.side_only ? ` · <span title="${esc(sideOnlyTitle(d))}">sideboard only</span>` : ''}</span>
       ${originBadge(s)}${importedBadge(d)}${privateBadge(d)}
       ${statusBadge(d, s, g)}
-      <span class="deck-actions">${sideButton(d, g)}${adminButtons(d)}</span>
-      ${diffNote(m, head)}
+      ${menu(sideButton(d, g) + adminButtons(d))}
       ${s.state === 'notlegal' ? `<span class="why">${esc(cap(s.why.join('; ')))}</span>` : ''}
     </div>
     ${rest.map(x => sideRow(x, g)).join('')}
@@ -809,41 +825,46 @@ function deckCard(a, g) {
   const [{ d, s }, ...rest] = m.shown;
   const pips = d.colors ? [...d.colors].map(pip).join('') : pip('C');
   const art = d.featured?.art ? `style="background-image:url('${esc(d.featured.art)}')"` : '';
-  const extra = [
-    s.state === 'notlegal' ? `<div class="why">Not legal in ${esc(g.name)}: ${esc(s.why.join('; '))}.</div>` : '',
+  // Other sideboards and builds stay folded away until the card's expander is used.
+  const more = [
     rest.map(x => sideRow(x, g)).join(''),
     hiddenLine(m, g),
     others.map(x => buildBlock(x, m, g)).join(''),
     unseen ? `<div class="muted">${plural(unseen, 'more build')} of this archetype not shown (expired, no longer legal or from other groups)</div>` : '',
-  ].join('');
+  ].join('').trim();
+  const open = state.open.has(a.key);
+  const sides = a.builds.reduce((t, b) => t + b.all.length, 0);
+  const counts = [a.builds.length > 1 ? plural(a.builds.length, 'build') : '', sides > 1 ? plural(sides, 'sideboard') : ''].filter(Boolean).join(' · ');
+  // A slim bar under the card opens them.
+  const expander = !more ? '' : `<button type="button" class="more-bar" data-open="${esc(a.key)}" aria-expanded="${open}"
+    title="${open ? 'Hide' : 'Show'} the other builds and sideboards of this deck">${open ? '▾' : '▸'} ${esc(counts || 'more')}</button>`;
+  const why = s.state === 'notlegal' ? `<div class="extra why">Not legal in ${esc(g.name)}: ${esc(s.why.join('; '))}.</div>` : '';
+  const meta = [
+    esc(d.submitter_name || 'Anonymous'),
+    d.format !== g.format ? esc(d.format) : '',
+    oddSize(d, g) ? `${d.main_count}+${d.side_count} cards` : '',
+    `${money(d.main_total)} / ${money(d.side_total)}` +
+      (oddBudget(d, g) ? ` <span title="Budget when validated">(of ${money(d.budget_main)} / ${money(d.budget_side)})</span>` : ''),
+    d.side_only ? `<span title="${esc(sideOnlyTitle(d))}">sideboard only</span>` : '',
+  ].filter(Boolean).join(' · ');
   return `
-    <article class="deck${s.state === 'valid' ? '' : ' expired'}${s.native ? '' : ' foreign'}">
+    <article class="deck${s.state === 'valid' ? '' : ' expired'}${s.native ? '' : ' foreign'}${more ? ' expandable' : ''}"${more ? ` data-card="${esc(a.key)}"` : ''}>
       <a class="art" href="${esc(d.link)}" target="_blank" rel="noopener" ${art} title="${esc(d.featured?.name ?? '')}"></a>
       <div class="body">
         <div class="title">
           <span class="pips">${pips}</span>
           <a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(deckName(d))}</a>
-          ${a.builds.length > 1 ? `<span class="badge" title="Similar main decks, grouped as one archetype">${plural(a.builds.length, 'build')}</span>` : ''}
-          ${m.all.length > 1 ? `<span class="badge" title="Registrations sharing this main deck">${plural(m.all.length, 'sideboard')}</span>` : ''}
           ${originBadge(s)}${importedBadge(d)}${privateBadge(d)}
         </div>
-        <div class="muted small">
-          ${esc(d.submitter_name || 'Anonymous')} · ${esc(d.format)} · ${d.main_count}+${d.side_count} cards ·
-          ${money(d.main_total)} / ${money(d.side_total)}
-          <span title="Budget when validated">(of ${money(d.budget_main)} / ${money(d.budget_side)})</span>
-          ${d.side_only ? `· <span title="${esc(sideOnlyTitle(d))}">sideboard only</span>` : ''}
-        </div>
+        <div class="muted small">${meta}</div>
         ${d.key_cards?.length ? `<div class="small key">${d.key_cards.map(esc).join(' · ')}</div>` : ''}
         ${d.notes ? `<div class="small muted">${esc(d.notes)}</div>` : ''}
       </div>
       <div class="side">
         ${statusBadge(d, s, g)}
-        <span class="deck-actions">
-          ${sideButton(d, g)}
-          ${adminButtons(d)}
-        </span>
+        ${menu(sideButton(d, g) + adminButtons(d))}
       </div>
-      ${extra.trim() ? `<div class="extra">${extra}</div>` : ''}
+      ${why}${expander}${open && more ? `<div class="extra">${more}</div>` : ''}
     </article>`;
 }
 
